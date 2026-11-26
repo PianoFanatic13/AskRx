@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
 from langchain_openai import ChatOpenAI
 from langsmith import Client
 
@@ -41,19 +41,34 @@ from backend.agent.graph import ask_with_trace
 # via OpenRouter (requires OPENROUTER_API_KEY) rather than locally, for judge
 # capacity/reliability this model needs - see PHASE4_PLAN.md Block 2 notes for
 # why (judge model went through a few iterations to get here).
-_JUDGE_LLM = LangchainLLMWrapper(
-    ChatOpenAI(
-        model="nvidia/nemotron-3-super-120b-a12b:free",
-        base_url="https://openrouter.ai/api/v1",
-        api_key=os.getenv("OPENROUTER_API_KEY"),
-    )
-)
+#
+# EVAL_JUDGE_BACKEND (openrouter|gemini, default openrouter) lets a caller
+# swap which model judges - e.g. cross-judging runs where the agent itself
+# is on the other backend (agent=gemini/judge=openrouter, or
+# agent=openrouter/judge=gemini), so the judge is never the same backend as
+# the agent it's grading.
+def _get_judge_llm() -> LangchainLLMWrapper:
+    backend = os.getenv("EVAL_JUDGE_BACKEND", "openrouter")
+    if backend == "openrouter":
+        model = os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+        return LangchainLLMWrapper(
+            ChatOpenAI(model=model, base_url="https://openrouter.ai/api/v1", api_key=os.getenv("OPENROUTER_API_KEY"))
+        )
+    if backend == "gemini":
+        model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+        return LangchainLLMWrapper(ChatGoogleGenerativeAI(model=model))
+    raise ValueError(f"Unknown EVAL_JUDGE_BACKEND: {backend!r} (expected 'openrouter' or 'gemini')")
+
+
+_JUDGE_LLM = _get_judge_llm()
 _JUDGE_EMBEDDINGS = LangchainEmbeddingsWrapper(GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001"))
 
 # OpenRouter's free-tier cap is 20 requests/minute account-wide (not per model) -
 # keep concurrency modest so we don't burst past it and rely on RunConfig's
-# built-in retry/backoff for the rest.
-_RUN_CONFIG = RunConfig(timeout=300, max_workers=3)
+# built-in retry/backoff for the rest. EVAL_MAX_WORKERS lets a caller lower
+# this further (e.g. to 1) when running on a memory-constrained machine - a
+# real 3-worker run was OOM-killed by the OS partway through.
+_RUN_CONFIG = RunConfig(timeout=300, max_workers=int(os.getenv("EVAL_MAX_WORKERS", "3")))
 
 
 def _extract_contexts(messages: list) -> list[str]:
@@ -163,7 +178,9 @@ def run_eval(dataset_path: Path, report_path: Path) -> dict:
 
     report = {
         "run_at": datetime.now(UTC).isoformat(),
-        "judge_model": _JUDGE_LLM.langchain_llm.model_name,
+        "agent_backend": os.getenv("LLM_BACKEND", "gemini"),
+        "judge_model": getattr(_JUDGE_LLM.langchain_llm, "model_name", None)
+        or getattr(_JUDGE_LLM.langchain_llm, "model", None),
         "dataset_path": str(dataset_path),
         "queries": [
             {

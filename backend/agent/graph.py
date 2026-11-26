@@ -6,6 +6,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -32,6 +33,7 @@ load_dotenv()
 
 _DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
 _DEFAULT_OLLAMA_MODEL = "llama3.1"
+_DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
 _DEFAULT_DSN = "postgresql://postgres:postgres@localhost:5432/asrx"
 
 _TOOLS = [resolve_drug_name, retrieve_drug_info, retrieve_interactions]
@@ -64,7 +66,7 @@ _LLM_TIMEOUT_SECONDS = 30.0
 
 
 def get_llm() -> BaseChatModel:
-    """Return a chat model instance, backend selected via LLM_BACKEND (gemini|ollama).
+    """Return a chat model instance, backend selected via LLM_BACKEND (gemini|ollama|openrouter).
 
     Gemini gets an explicit timeout (defaults to none otherwise) - discovered
     live on Render, where a hung call with no timeout sat for 13+ minutes
@@ -83,8 +85,15 @@ def get_llm() -> BaseChatModel:
         )
     if backend == "ollama":
         return ChatOllama(model=os.getenv("OLLAMA_MODEL", _DEFAULT_OLLAMA_MODEL))
+    if backend == "openrouter":
+        return ChatOpenAI(
+            model=os.getenv("OPENROUTER_MODEL", _DEFAULT_OPENROUTER_MODEL),
+            base_url="https://openrouter.ai/api/v1",
+            api_key=os.getenv("OPENROUTER_API_KEY"),
+            timeout=_LLM_TIMEOUT_SECONDS,
+        )
 
-    raise ValueError(f"Unknown LLM_BACKEND: {backend!r} (expected 'gemini' or 'ollama')")
+    raise ValueError(f"Unknown LLM_BACKEND: {backend!r} (expected 'gemini', 'ollama', or 'openrouter')")
 
 
 class Citation(BaseModel):
