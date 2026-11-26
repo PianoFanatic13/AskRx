@@ -13,13 +13,19 @@ load_dotenv()
 log = logging.getLogger(__name__)
 
 _DEFAULT_DSN = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/asrx")
-_MODEL_ID = "BAAI/bge-large-en-v1.5"
-_HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{_MODEL_ID}/pipeline/feature-extraction"
+_EMBED_MODEL = "baai/bge-large-en-v1.5"
+_EMBED_URL = "https://openrouter.ai/api/v1/embeddings"
 
 _COLUMNS = """
     id, setid, drug_name, rxcui, loinc_code, section_title_path, section_type,
     chunk_text, token_count
 """
+
+# IVFFlat searches only this many of the index's 100 clusters per query. The
+# default of 1 found just 43% of the true top 10 on unfiltered queries; more
+# probes trade latency for recall, and some higher values make Postgres skip
+# the index for a slow exact scan, so change this only with a measurement.
+_IVFFLAT_PROBES = 3
 
 # ORDER BY uses the raw <=> expression (not the derived "similarity" alias) so
 # Postgres recognizes it against the chunks_embedding_idx IVFFlat index and
@@ -34,34 +40,36 @@ _QUERY = """
 """
 
 def _embed_query(text: str) -> list[float]:
-    """Embed a single query string via HF Inference Providers (hf-inference, BGE-large).
+    """Embed a single query string via OpenRouter (BGE-large-en-v1.5).
 
-    normalize=True matches ingestion's normalize_embeddings=True. Retries on
-    503 (model cold-starting) and transient network errors, matching the
-    backoff pattern in pipeline/rxnorm.py.
+    OpenRouter returns unit-length vectors that match the locally computed
+    ingestion embeddings (cosine 1.0 on corpus chunks), so they can query the
+    existing corpus as-is. Retries on 429/5xx and transient network errors,
+    matching the backoff pattern in pipeline/rxnorm.py. A 402 (out of
+    credits) is not retried and surfaces as an error.
     """
-    token = os.environ["HF_KEY"]
+    token = os.environ["OPENROUTER_API_KEY"]
     headers = {"Authorization": f"Bearer {token}"}
-    payload = {"inputs": text, "normalize": True}
+    payload = {"model": _EMBED_MODEL, "input": text}
 
     retries = 3
     for attempt in range(retries):
         try:
-            resp = requests.post(_HF_API_URL, headers=headers, json=payload, timeout=15)
+            resp = requests.post(_EMBED_URL, headers=headers, json=payload, timeout=15)
             resp.raise_for_status()
-            return resp.json()
+            return resp.json()["data"][0]["embedding"]
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
             if attempt == retries - 1:
                 raise
             wait = 2 ** attempt
-            log.warning("HF embedding request failed (%s), retrying in %ds", e, wait)
+            log.warning("Embedding request failed (%s), retrying in %ds", e, wait)
             time.sleep(wait)
         except requests.exceptions.HTTPError as e:
             if e.response.status_code in (429, 500, 502, 503, 504):
                 if attempt == retries - 1:
                     raise
                 wait = 2 ** attempt
-                log.warning("HF embedding HTTP %d, retrying in %ds", e.response.status_code, wait)
+                log.warning("Embedding HTTP %d, retrying in %ds", e.response.status_code, wait)
                 time.sleep(wait)
             else:
                 raise
@@ -77,7 +85,7 @@ def dense_search(
 ) -> list[dict]:
     """Semantic search over chunk embeddings via pgvector cosine similarity.
 
-    Embeds query_text via the HF-hosted BGE-large model (normalize=True,
+    Embeds query_text via the hosted BGE-large model (unit-length vectors,
     matching ingestion) unless query_embedding is supplied directly — tests
     and other callers that already have a vector can bypass the API call
     entirely.
@@ -95,5 +103,6 @@ def dense_search(
     with psycopg.connect(dsn) as conn:
         register_vector(conn)
         with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT set_config('ivfflat.probes', %s, true)", (str(_IVFFLAT_PROBES),))
             cur.execute(sql, params)
             return cur.fetchall()

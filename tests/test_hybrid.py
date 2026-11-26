@@ -100,7 +100,7 @@ class TestHybridSearchDB:
         import backend.retrieval.dense as dense_module
 
         def _fail(*args, **kwargs):
-            raise AssertionError("HF API should not be called when query_embedding is supplied")
+            raise AssertionError("Embedding API should not be called when query_embedding is supplied")
 
         monkeypatch.setattr(dense_module, "_embed_query", _fail)
         results = hybrid_search(
