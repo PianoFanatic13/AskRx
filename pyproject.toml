@@ -28,6 +28,7 @@ ingestion = [
     "sentence-transformers>=3.0",
     "transformers>=4.40",
     "tqdm>=4.66",
+    "qdrant-client>=1.9",
 ]
 # backend/eval (RAGAS) - local-only, on-demand check per CLAUDE.md; no CI
 # workflow runs it and it never runs on the deployed API.

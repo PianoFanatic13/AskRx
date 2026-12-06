@@ -25,7 +25,7 @@ _COLUMNS = """
 # default of 1 found just 43% of the true top 10 on unfiltered queries; more
 # probes trade latency for recall, and some higher values make Postgres skip
 # the index for a slow exact scan, so change this only with a measurement.
-_IVFFLAT_PROBES = 3
+_IVFFLAT_PROBES = 10
 
 # ORDER BY uses the raw <=> expression (not the derived "similarity" alias) so
 # Postgres recognizes it against the chunks_embedding_idx IVFFlat index and
