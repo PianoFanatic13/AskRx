@@ -35,6 +35,7 @@ from ragas.run_config import RunConfig
 
 from backend.agent.graph import ask_with_trace
 
+
 # Judge LLM/embeddings are deliberately not the agent's own Gemini/BGE stack -
 # grading a model with itself (or the same embedding space its retrieval was
 # built on) risks self-preference bias and shared blind spots. Judge LLM runs

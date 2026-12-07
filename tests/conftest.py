@@ -18,6 +18,13 @@ _INSERT = """
 """
 
 
+@pytest.fixture(autouse=True)
+def _no_qdrant(monkeypatch):
+    # A developer's .env may point at a real Qdrant cluster; tests that seed the
+    # local pgvector table must not silently search it instead.
+    monkeypatch.delenv("QDRANT_URL", raising=False)
+
+
 @pytest.fixture
 def seeded_chunks():
     """Insert a small, known set of fake chunks for DB-dependent retrieval tests.
