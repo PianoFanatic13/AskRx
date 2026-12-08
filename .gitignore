@@ -13,7 +13,9 @@ build/
 .env
 
 # Data
-data/
+data/*
+# The deployed API reads this drug-name lookup at query time
+!data/rxnorm_cache.json
 
 # Eval
 backend/eval/reports/
